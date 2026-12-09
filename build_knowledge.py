@@ -1,4 +1,6 @@
 import os
+os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
+os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 import psycopg2
 import pdfplumber
 from sentence_transformers import SentenceTransformer
@@ -7,7 +9,7 @@ from config import *
 
 #加载中文Embedding模型（首次运行自动下载，约100MB）
 print("正在加载Embedding模型...")
-embed_model=SentenceTransformer('BAAI/bge-small-zh-v1.5')
+embed_model=SentenceTransformer(r"D:\学习文件\GitHub\rag-pgvector\bge-small-zh-v1.5")
 
 
 def extract_text_from_pdf(file_path:str) -> str:
@@ -19,29 +21,57 @@ def extract_text_from_pdf(file_path:str) -> str:
             if text:
                 full_text += text + "\n\n"
     return full_text
-"""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+
+def extract_text(file_path:str) -> str:
+    """根据文件后缀自动提取文本"""
+    ext=os.path.splitext(file_path)[1].lower()
+    if ext == ".pdf":
+        return extract_text_from_pdf(file_path)
+    elif ext in (".md",".txt"):
+        with open (file_path,"r",encoding="utf-8") as f:
+            return f.read()
+    return ""
+
 
 def split_text(content:str) -> list[str]:
-    """简单按段落切片，可升级为语义切片"""
-    chunks=[p.strip() for p in content.split("\n\n") if p.strip()]
-    return [c for c in chunks if len(c) >= CHUNK_MIN_LEN]
+    """固定字符数+重叠滑动切片"""
+    chunks=[]
+    start=0
+    content_len=len(content)
+    while start < content_len:
+        end=start+CHUNK_SIZE
+        chunk=content[start:end].strip()
+        if len(chunk) >= 30:
+            chunks.append(chunk)
+        start += CHUNK_SIZE - CHUNK_OVERLAP
+    return chunks
 
 
-def build_knowledge_base():
+def main():
     conn=psycopg2.connect(**DB_CONFIG)
     cur=conn.cursor()
+    docs_dir="./docs"
 
-    #遍历docs目录下所有md/txt文件
-    for filename in os.listdir(DOCS_DIR):
-        if not (filename.endswith(".md") or filename.endswith(".txt")):
+    support_exts=(".pdf",".md",".txt")
+    file_list=[f for f in os.listdir(docs_dir) if f.lower().endswith(support_exts)]
+
+    if not file_list:
+        print("docs文件夹里没有找到支持的文档，请先放入PDF/MD/TXT文件")
+        return
+
+    
+    for filename in file_list:
+        file_path=os.path.join(docs_dir,filename)
+        print(f"\n正在处理:{filename}")
+
+        #提取文本
+        content=extract_text(file_path)
+        if not content.strip():
+            print("跳过：未提取到有效文本")
             continue
-        file_path=os.path.join(DOCS_DIR,filename)
-
-        #读取文档内容
-        with open(file_path,"r",encoding="utf-8") as f:
-            content=f.read()
-
-        #插入文档主记录
+        
+        #插入文档记录(重复文件名跳过)
         cur.execute(
             "INSERT INTO docs (file_name) VALUES (%s) ON CONFLICT (file_name) DO NOTHING RETURNING id",
             (filename,)
@@ -56,10 +86,10 @@ def build_knowledge_base():
         #切片+向量化+批量入库
         chunks=split_text(content)
         for idx,chunk in enumerate(chunks):
-            vec=embed_model.encode(chunk,normalize_embeddings=True),tolist()
+            vec=embed_model.encode(chunk,normalize_embeddings=True).tolist()
             cur.execute(
-                "INSERT INTO doc_chunks (doc_id,content,chunk_index,embedding) VALUES (%s,%s,%s,%)",
-                (doc_id,chunk,idx,str(vec))
+                "INSERT INTO docs_chunks (doc_id,chunk_text,embedding) VALUES (%s,%s,%s)",
+                (doc_id,chunk,str(vec))
             )
         print(f"处理完成：{filename},共{len(chunks)}个切片")
 
@@ -70,4 +100,4 @@ def build_knowledge_base():
 
 
 if __name__=="__main__":
-    build_knowledge_base()
+    main()

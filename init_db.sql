@@ -1,46 +1,51 @@
---启动向量扩展
-CREATE EXTENSION if NOT EXISTS vector;
+-- 开启扩展
+CREATE EXTENSION IF NOT EXISTS vector;
 
+-- 删掉旧表
+DROP TABLE IF EXISTS docs CASCADE;
+DROP TABLE IF EXISTS docs_chunks CASCADE;
 
---文档主表：记录原始文档信息
-CREATE TABLE if NOT exists docs (
+-- 新建表（适配 512 维，加上唯一约束，解决 ON CONFLICT）
+CREATE TABLE docs (
     id bigserial PRIMARY KEY,
     file_name text NOT NULL UNIQUE,
-    create_time TIMESTAMP DEFAULT current_timestamp
+    create_time timestamp DEFAULT current_timestamp
 );
 
-
---文档切片表：存储分段内容+384维向量（对应bge-small模型）
-CREATE TABLE if NOT exists doc_chunks(
+CREATE TABLE docs_chunks (
     id bigserial PRIMARY KEY,
-    doc_id BIGINT NOT NULL REFERENCES docs(id) on delete CASCADE,
-    content text NOT NULL,
-    chunk_index int NOT NULL,
-    embedding vector(384) NOT NULL
+    doc_id bigint REFERENCES docs(id),
+    chunk_text text NOT NULL,
+    embedding vector(512)
 );
 
+-- 向量索引
+CREATE INDEX ON docs_chunks USING hnsw (embedding vector_cosine_ops);
 
---向量相似度匹配函数（余弦相似度）
+-- 再执行刚才修正后的匹配函数
 CREATE OR REPLACE FUNCTION match_chunk(
-    query_embedding vector(384),
+    query_embedding vector(512),
     similarity_threshold FLOAT,
     top_k int,
     min_content_len int
 )
-RETURNS TABLE (chunk_id BIGINT,CONTENT text,similarity FLOAT)
+RETURNS TABLE (chunk_id BIGINT, content text, similarity FLOAT)
 LANGUAGE plpgsql
 AS $$
 BEGIN
-RETURN query 
+RETURN query
 SELECT
     dc.id AS chunk_id,
-    dc.content,
-    --余弦距离转相似度：1-距离=相似度，范围0~1，越大越相似
-    1-(dc.embedding <=> query_embedding) AS similarity
-FROM doc_chunks dc
-WHERE length(dc.content) >= min_content_len
-    AND 1-(dc.embedding <=> query_embedding) >similarity_threshold
-ORDER BY dc.embedding <=>query_embedding
+    dc.chunk_text AS content,
+    1 - (dc.embedding <=> query_embedding) AS similarity
+FROM docs_chunks dc
+WHERE length(dc.chunk_text) >= min_content_len
+  AND 1 - (dc.embedding <=> query_embedding) > similarity_threshold
+ORDER BY dc.embedding <=> query_embedding
 LIMIT top_k;
 END;
 $$;
+
+SELECT column_name, udt_name
+FROM information_schema.columns
+WHERE table_name = 'docs_chunks' AND column_name = 'embedding';
