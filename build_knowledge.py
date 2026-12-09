@@ -51,7 +51,9 @@ def split_text(content:str) -> list[str]:
 def main():
     conn=psycopg2.connect(**DB_CONFIG)
     cur=conn.cursor()
-    docs_dir="./docs"
+    # 用脚本所在目录定位docs，避免在别的目录运行时找不到文件
+    base_dir=os.path.dirname(os.path.abspath(__file__))
+    docs_dir=os.path.join(base_dir,DOCS_DIR)
 
     support_exts=(".pdf",".md",".txt")
     file_list=[f for f in os.listdir(docs_dir) if f.lower().endswith(support_exts)]

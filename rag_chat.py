@@ -21,7 +21,7 @@ def vector_search(query:str) -> list[str]:
     cur=conn.cursor()
 
     cur.execute(
-        f"SELECT content FROM match_chunks(%s::vector({VECTOR_DIM}),%s,%s,30)",
+        f"SELECT content FROM match_chunk(%s::vector({VECTOR_DIM}),%s,%s,30)",
         (str(query_vec),SIMILARITY_THRESHOLD,TOP_K)
     )
     results=[row[0] for row in cur.fetchall()]
@@ -38,13 +38,13 @@ def generate_answer(query:str,context_docs:list[str]) -> str:
     #拼接RAG提示词，强制模型只基于参考资料回答
     context="\n---\n".join(context_docs)
     prompt=f"""请严格基于以下参考资料回答用户问题，绝对不要编造参考资料里没有的信息。
-    如果参考资料中没有相关内容，请直接回答“暂无相关信息”。
-    
-    参考资料{context}
+如果参考资料中没有相关内容，请直接回答“暂无相关信息”。
 
-    用户问题：{query}
-    回答：
-    """
+参考资料：
+{context}
+
+用户问题：{query}
+回答："""
 
     resp=client.chat.completions.create(
         model=MODEL_ID,
@@ -63,7 +63,7 @@ def main():
 
     while True:
         user_query=input("\n请输入你的问题：")
-        if user_query.strip().lower=="exit":
+        if user_query.strip().lower()=="exit":
             print("程序退出")
             break
 
@@ -81,7 +81,7 @@ def main():
             print("参考片段：")
             for i,doc in enumerate(related_docs,1):
                 print(f"{i}.{doc[:80]}...")
-        return("="*60)
+        print("="*60)
 
 
 if __name__ == "__main__":

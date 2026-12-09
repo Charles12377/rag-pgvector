@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 .vscode
 docs/
+bge-small-zh-v1.5/
